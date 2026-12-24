@@ -1464,7 +1464,7 @@ fn intersect_aabb(
     t_min: f32,
     t_max: f32,
 ) -> f32 {
-    if !t_min.is_finite() || !t_max.is_finite() || t_min > t_max {
+    if t_min.is_nan() || t_max.is_nan() || t_min > t_max {
         return f32::INFINITY;
     }
     let mut tmin = t_min;
@@ -2931,5 +2931,30 @@ mod tests {
         // Axis-aligned ray outside X slab must miss cleanly.
         let t_miss = intersect_aabb(bmin, bmax, [-0.01, 1.0, 0.0], inv_pos, 0.0, 10.0);
         assert_eq!(t_miss, f32::INFINITY);
+    }
+
+    #[test]
+    fn aabb_accepts_infinite_tmax_and_rejects_nan() {
+        // RayTmax = +Inf is a valid ray extent: VUID-RuntimeSpirv-OpRayQueryInitializeKHR-06348
+        // requires only RayOrigin/RayDirection to be finite, while -06349/-06350/-06351 only
+        // require RayTmin/RayTmax to be non-negative, ordered and not NaN (DXR: "+INF is a valid
+        // TMin/TMax value"). The slab test must keep the interval open and hit the near face.
+        let bmin = [0.0, 0.0, 1.0];
+        let bmax = [2.0, 2.0, 3.0];
+        let inv = safe_inv_dir([0.0, 0.0, 1.0]);
+        let t_hit = intersect_aabb(bmin, bmax, [1.0, 1.0, 0.0], inv, 0.0, f32::INFINITY);
+        assert!((t_hit - 1.0).abs() < 1e-5, "expected hit at t=1.0, got {t_hit}");
+
+        // Origin inside the box: the z slab clamps the infinite upper bound to t=1 and the entry
+        // clamps to t_min, so the ray reports a hit at t_min instead of a miss.
+        let t_in = intersect_aabb(bmin, bmax, [1.0, 1.0, 2.0], inv, 0.0, f32::INFINITY);
+        assert_eq!(t_in, 0.0);
+
+        // NaN bounds (VUID-...-06351) and RayTmin > RayTmax (VUID-...-06350) are still invalid
+        // rays and must miss.
+        let o = [1.0, 1.0, 0.0];
+        assert_eq!(intersect_aabb(bmin, bmax, o, inv, 0.0, f32::NAN), f32::INFINITY);
+        assert_eq!(intersect_aabb(bmin, bmax, o, inv, f32::NAN, 10.0), f32::INFINITY);
+        assert_eq!(intersect_aabb(bmin, bmax, o, inv, 5.0, 4.0), f32::INFINITY);
     }
 }
